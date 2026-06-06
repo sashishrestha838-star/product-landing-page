@@ -1,0 +1,99 @@
+import { google } from "googleapis";
+import type { OrderRecord } from "./orderSchema";
+
+const columns = [
+  "Order ID",
+  "Date & Time",
+  "Customer Name",
+  "Phone Number",
+  "Email Address",
+  "Exact Location",
+  "Product Name",
+  "Quantity",
+  "Price Per Piece",
+  "Total Price",
+  "Payment Method",
+  "Order Status",
+  "Notes"
+];
+
+function requireEnv(name: string) {
+  const value = process.env[name];
+  if (!value) throw new Error(`${name} is not configured.`);
+  return value;
+}
+
+export async function appendOrderToSheet(order: OrderRecord) {
+  const spreadsheetId = requireEnv("GOOGLE_SHEET_ID");
+  const clientEmail = requireEnv("GOOGLE_SERVICE_ACCOUNT_EMAIL");
+  const privateKey = requireEnv("GOOGLE_PRIVATE_KEY").replace(/\\n/g, "\n");
+  const tabName = process.env.GOOGLE_SHEET_TAB_NAME || "Ever Glow Order";
+
+  const auth = new google.auth.JWT({
+    email: clientEmail,
+    key: privateKey,
+    scopes: ["https://www.googleapis.com/auth/spreadsheets"]
+  });
+
+  const sheets = google.sheets({ version: "v4", auth });
+
+  await ensureSheetTab(sheets, spreadsheetId, tabName);
+
+  await sheets.spreadsheets.values.update({
+    spreadsheetId,
+    range: `'${tabName}'!A1:M1`,
+    valueInputOption: "USER_ENTERED",
+    requestBody: { values: [columns] }
+  });
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId,
+    range: `'${tabName}'!A:M`,
+    valueInputOption: "USER_ENTERED",
+    insertDataOption: "INSERT_ROWS",
+    requestBody: {
+      values: [
+        [
+          order.orderId,
+          order.dateTime,
+          order.customerName,
+          order.phone,
+          order.email,
+          order.location,
+          order.productName,
+          order.quantity,
+          order.pricePerPiece,
+          order.totalPrice,
+          order.paymentMethod,
+          order.orderStatus,
+          order.notes ?? ""
+        ]
+      ]
+    }
+  });
+}
+
+async function ensureSheetTab(sheets: ReturnType<typeof google.sheets>, spreadsheetId: string, tabName: string) {
+  const metadata = await sheets.spreadsheets.get({
+    spreadsheetId,
+    fields: "sheets.properties.title"
+  });
+
+  const exists = metadata.data.sheets?.some((sheet) => sheet.properties?.title === tabName);
+  if (exists) return;
+
+  await sheets.spreadsheets.batchUpdate({
+    spreadsheetId,
+    requestBody: {
+      requests: [
+        {
+          addSheet: {
+            properties: {
+              title: tabName
+            }
+          }
+        }
+      ]
+    }
+  });
+}
